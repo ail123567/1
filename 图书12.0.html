@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI 沉浸伴读 - v12.0 自由交互版</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-body: #fdfcf8;
+            --bg-book: #fffbf0;
+            --text-main: #5d4037;
+            --text-book: #3e2723;
+            --accent: #8d6e63;
+            --accent-light: #d7ccc8;
+            --btn-bg: linear-gradient(135deg, #8d6e63, #6d4c41);
+            --bubble-ai: #e8f5e9;
+            --bubble-user: #ffe0b2;
+            --float-bg: rgba(255, 255, 255, 0.95);
+            --modal-bg: #fff;
+        }
+
+        body.dark-mode {
+            --bg-body: #1a1a1a;
+            --bg-book: #2c2c2c;
+            --text-main: #b0b0b0;
+            --text-book: #d1d1d1;
+            --accent: #a1887f;
+            --bubble-ai: #263238;
+            --bubble-user: #3e2723;
+            --float-bg: rgba(40, 40, 40, 0.95);
+            --modal-bg: #2c2c2c;
+        }
+
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; font-family: 'Nunito', "PingFang SC", sans-serif; background: var(--bg-body); color: var(--text-main); height: 100dvh; display: flex; flex-direction: column; overflow: hidden; transition: background 0.3s;}
+
+        #toast-container { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 9999; pointer-events: none; width: 80%; text-align: center; }
+        .toast { background: rgba(0,0,0,0.8); color: white; padding: 10px 20px; border-radius: 20px; margin-bottom: 10px; font-size: 0.9rem; opacity: 0; transform: translateY(-10px); transition: 0.3s; backdrop-filter: blur(4px); display: inline-block;}
+        .toast.show { opacity: 1; transform: translateY(0); }
+
+        /* 布局 */
+        #main-layout { flex: 1; display: flex; height: 100%; position: relative; overflow: hidden; transition: all 0.4s ease; }
+        body.fullscreen-mode #companion-section { width: 0 !important; min-width: 0 !important; flex: 0 !important; padding: 0; opacity: 0; pointer-events: none; }
+        body.fullscreen-mode #reader-section { flex: 1; max-width: 100%; }
+        
+        #reader-section { flex: 3; padding: 20px; display: flex; justify-content: center; align-items: center; position: relative; transition: all 0.4s ease; }
+        .book-container { width: 100%; max-width: 900px; height: 95%; position: relative; display: flex; flex-direction: column; transition: max-width 0.4s ease;}
+        .book-page { background: var(--bg-book); flex: 1; width: 100%; padding: 50px 60px; box-shadow: 0 8px 24px rgba(0,0,0,0.1); border-radius: 24px; display: flex; flex-direction: column; border: 3px solid rgba(255,255,255,0.1); position: relative; transition: background 0.3s; overflow: hidden; }
+
+        .book-toolbar { position: absolute; top: 15px; left: 20px; right: 20px; z-index: 10; display:flex; justify-content:space-between; }
+        .toolbar-group { display: flex; gap: 8px; }
+        .tool-btn { background: rgba(0,0,0,0.05); border: none; padding: 8px 12px; border-radius: 10px; cursor: pointer; font-size: 1.1rem; color: var(--accent); transition: 0.2s; flex-shrink: 0; display: flex; align-items: center; justify-content: center;}
+        .tool-btn:hover { background: rgba(0,0,0,0.1); transform: scale(1.05); }
+        .tool-btn.active { color: white; background: var(--accent); }
+
+        #book-content { flex: 1; font-family: 'Noto Serif SC', serif; font-size: 1.35rem; line-height: 1.9; overflow-y: auto; white-space: pre-wrap; text-align: justify; color: var(--text-book); margin-top: 30px; scrollbar-width: thin; scroll-behavior: smooth; }
+        .controls { margin-top: 20px; display: flex; justify-content: space-between; align-items: center; color: var(--accent); font-weight: bold; }
+        .btn-primary { background: var(--btn-bg); color: white; border: none; padding: 10px 20px; border-radius: 16px; cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 5px; transition: 0.2s; white-space: nowrap; flex-shrink: 0;}
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        #ai-read-trigger { position: absolute; bottom: 30px; right: 30px; background: var(--btn-bg); color: white; padding: 12px 20px; border-radius: 30px; box-shadow: 0 5px 15px rgba(0,0,0,0.2); cursor: pointer; font-weight: bold; z-index: 20; display: none; animation: bounceIn 0.5s; }
+        @keyframes bounceIn { from { transform: scale(0); } to { transform: scale(1); } }
+
+        /* === 悬浮窗 (可拖拽版) === */
+        #float-widget-container { 
+            position: fixed; /* 改为fixed以便全屏移动 */
+            top: 80px; right: 30px; 
+            z-index: 900; /* 层级极高 */
+            /* 移除 transition，否则拖拽会延迟 */
+        }
+        
+        .float-orb { 
+            width: 60px; height: 60px; border-radius: 50%; 
+            background: var(--float-bg); border: 3px solid var(--accent); 
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2); 
+            cursor: grab; /* 抓手图标 */
+            overflow: hidden; display: flex; justify-content: center; align-items: center; 
+            user-select: none; touch-action: none; /* 防止触摸滚动 */
+        }
+        .float-orb:active { cursor: grabbing; transform: scale(0.95); }
+        .orb-img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+        .orb-badge { position: absolute; top: 0; right: 0; width: 15px; height: 15px; background: #ff5252; border-radius: 50%; border: 2px solid white; display: none; }
+        
+        .float-window { 
+            display: none; width: 320px; height: 500px; 
+            background: var(--float-bg); backdrop-filter: blur(15px); 
+            border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); 
+            border: 1px solid rgba(141, 110, 99, 0.1); 
+            flex-direction: column; overflow: hidden; 
+        }
+        
+        /* 展开状态 */
+        #float-widget-container.expanded .float-orb { display: none; }
+        #float-widget-container.expanded .float-window { display: flex; animation: popIn 0.3s; }
+        
+        .fw-header { 
+            padding: 10px 15px; background: rgba(0,0,0,0.03); 
+            border-bottom: 1px solid rgba(0,0,0,0.05); 
+            display: flex; justify-content: space-between; align-items: center; 
+            cursor: grab; /* 头部也可拖拽 */
+            touch-action: none;
+        }
+        .fw-header:active { cursor: grabbing; }
+        .fw-title { font-weight: bold; font-size: 0.9rem; color: var(--accent); pointer-events: none;}
+        .fw-close { cursor: pointer; padding: 5px; font-size: 1.2rem; line-height: 1; opacity: 0.6; }
+        
+        .chat-area-shared { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 15px; }
+
+        /* 右侧区域 */
+        #companion-section { flex: 2; background: var(--float-bg); backdrop-filter: blur(15px); display: flex; flex-direction: column; min-width: 380px; border-left: 1px solid rgba(0,0,0,0.05); z-index: 100; transition: all 0.4s ease; overflow: hidden; }
+        .companion-header { padding: 15px 20px; border-bottom: 1px solid rgba(0,0,0,0.05); display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.1); height: 70px; flex-shrink: 0;}
+        .header-avatar { width: 45px !important; height: 45px !important; min-width: 45px; border-radius: 50%; object-fit: cover; border: 2px solid white; flex-shrink: 0; }
+        .header-name { font-weight: bold; font-size: 1.1rem; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* 聊天气泡 */
+        .chat-row { display: flex; align-items: flex-start; gap: 10px; max-width: 90%; margin-bottom: 5px; flex-shrink: 0; }
+        .chat-row.user { align-self: flex-end; flex-direction: row-reverse; }
+        .chat-avatar { width: 36px !important; height: 36px !important; min-width: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+        .bubble { padding: 12px 16px; border-radius: 18px; font-size: 0.95rem; line-height: 1.5; position: relative; word-break: break-word; color: var(--text-main); box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+        .chat-row.ai .bubble { background: var(--bubble-ai); border-top-left-radius: 4px; }
+        .chat-row.user .bubble { background: var(--bubble-user); border-top-right-radius: 4px; }
+        .chat-row.sticker-msg .bubble { background: transparent !important; box-shadow: none; padding: 0; border: none; }
+        .chat-sticker-img { display: block; max-width: 150px; width: auto; height: auto; border-radius: 12px; transition: transform 0.2s; }
+
+        /* 输入区 */
+        .input-wrapper { padding: 15px; border-top: 1px solid rgba(0,0,0,0.05); position: relative; flex-shrink: 0; background: var(--float-bg);}
+        .input-box { display: flex; align-items: center; gap: 8px; background: rgba(0,0,0,0.03); padding: 8px 12px; border-radius: 24px; border: 1px solid rgba(0,0,0,0.1); }
+        #user-input, #fw-input { flex: 1; border: none; background: transparent; padding: 5px; outline: none; color: var(--text-main); font-size: 1rem; min-width: 0; }
+        
+        #sticker-panel { position: absolute; bottom: 85px; left: 10px; right: 10px; background: var(--modal-bg); border-radius: 16px; padding: 15px; box-shadow: 0 -5px 20px rgba(0,0,0,0.1); display: none; grid-template-columns: repeat(5, 1fr); gap: 10px; border: 1px solid rgba(0,0,0,0.1); z-index: 50; max-height: 250px; overflow-y: auto; }
+        #sticker-panel.show { display: grid; }
+        .sticker-item-wrap { cursor: pointer; text-align: center; }
+        .sticker-img { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: rgba(0,0,0,0.02); }
+
+        #mobile-nav { display: none; height: 60px; background: var(--modal-bg); border-top: 1px solid rgba(0,0,0,0.05); justify-content: space-around; align-items: center; z-index: 200; flex-shrink: 0;}
+        @media (max-width: 768px) {
+            #main-layout { flex-direction: column; }
+            #reader-section, #companion-section { position: absolute; top: 0; left: 0; width: 100%; height: 100%; padding: 0; }
+            .book-container { height: 100%; max-width: none; border-radius: 0; }
+            .book-page { border-radius: 0; border: none; padding: 60px 25px 80px 25px; }
+            #companion-section { transform: translateX(100%); }
+            #reader-section.active { transform: translateX(0); z-index: 50; }
+            #companion-section.active { transform: translateX(0); z-index: 50; }
+            #book-content { font-size: 1.15rem; margin-top: 10px; }
+            #mobile-nav { display: flex; }
+            #float-widget-container { top: 60px; right: 20px; } /* 初始位置 */
+            .float-window { width: 90vw; height: 60vh; }
+            #fullscreen-btn { display: none; }
+        }
+
+        /* 弹窗通用 */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 2000; justify-content: center; align-items: center; backdrop-filter: blur(5px); }
+        .modal-content { background: var(--modal-bg); padding: 0; border-radius: 24px; width: 90%; max-width: 500px; height: 85vh; display: flex; flex-direction: column; overflow: hidden; color: var(--text-main); }
+        .modal-tabs { display: flex; background: var(--accent-light); padding: 5px; flex-shrink: 0;}
+        .tab-btn { flex: 1; padding: 12px; border: none; background: transparent; cursor: pointer; font-weight: bold; color: var(--text-main); opacity: 0.6; border-radius: 12px; transition: 0.3s; }
+        .tab-btn.active { background: var(--modal-bg); opacity: 1; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .modal-body { flex: 1; padding: 25px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        
+        /* 扩展：带有编辑按钮的输入组 */
+        .form-group { margin-bottom: 20px; }
+        .form-group label { display: block; margin-bottom: 8px; font-weight: bold; font-size: 0.9rem; }
+        .input-with-edit { display: flex; gap: 8px; }
+        .input-with-edit input, .input-with-edit textarea { flex: 1; }
+        .btn-edit-large { 
+            background: #eee; border: none; border-radius: 8px; cursor: pointer; 
+            padding: 0 10px; font-size: 1.2rem; display: flex; align-items: center; 
+            transition: background 0.2s;
+        }
+        .btn-edit-large:hover { background: #ddd; }
+        
+        .form-group input, .form-group textarea, .form-group select { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid #ccc; background: rgba(0,0,0,0.02); color: var(--text-main); font-family: inherit;}
+        .model-input-group { display: flex; gap: 8px; }
+        .sticker-manager-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; }
+        .sticker-preview-box { position: relative; aspect-ratio: 1; border: 1px solid #eee; border-radius: 8px; overflow: hidden; }
+        .del-sticker { position: absolute; top: 0; right: 0; background: rgba(0,0,0,0.5); color: white; width: 20px; height: 20px; text-align: center; line-height: 20px; cursor: pointer; font-size: 12px; }
+
+        @keyframes popIn { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+        
+        /* 大文本编辑器弹窗样式 */
+        #large-editor-modal .modal-content { height: 60vh; max-width: 600px; }
+        #large-editor-textarea { width: 100%; height: 100%; border: none; padding: 15px; font-size: 1.1rem; outline: none; resize: none; font-family: inherit; background: transparent; color: var(--text-main); }
+    </style>
+</head>
+<body>
+
+    <div id="toast-container"></div>
+
+    <div id="main-layout">
+        <div id="reader-section" class="active">
+            <div class="book-container">
+                <div class="book-toolbar">
+                    <div class="toolbar-group">
+                        <button class="tool-btn" onclick="toggleTheme()" title="切换主题">🌞/🌙</button>
+                        <button class="tool-btn" id="bookmark-btn" onclick="saveBookmark()" title="存书签">🔖</button>
+                        <button class="tool-btn" id="read-mode-btn" onclick="toggleReadMode()" title="切换模式">📖 翻页</button>
+                    </div>
+                    <div class="toolbar-group">
+                         <button class="tool-btn" id="fullscreen-btn" onclick="toggleFullScreen()" title="沉浸全屏">↔️ 全屏</button>
+                    </div>
+                </div>
+
+                <div id="float-widget-container">
+                    <div class="float-orb" id="float-orb">
+                        <img src="" id="orb-img" class="orb-img">
+                        <div class="orb-badge" id="orb-badge"></div>
+                    </div>
+                    <div class="float-window">
+                        <div class="fw-header" id="fw-header">
+                            <span class="fw-title">AI 搭子 (可拖拽头部)</span>
+                            <div class="fw-close" onclick="toggleFloatWindow(false)">×</div>
+                        </div>
+                        <div class="chat-area-shared" id="fw-chat-history"></div>
+                        <div class="input-wrapper" style="padding:10px;">
+                            <div class="input-box">
+                                <input type="text" id="fw-input" placeholder="输入..." onkeypress="handleKeyPress(event, 'fw')">
+                                <button class="btn-primary" onclick="sendMessage('fw')" style="padding:5px 10px; border-radius:12px;">🚀</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="book-page">
+                    <div id="book-content">
+                        <div style="text-align: center; margin-top: 60px;">
+                            <h2>📜 沉浸伴读 v12.0</h2>
+                            <p>🖱️ <b>悬浮窗现在可以自由拖拽了！</b></p>
+                            <p>📝 <b>设置里增加了大窗口编辑人设！</b></p>
+                            <p>请点击“搭子”界面右上角的 ⚙️ 设置</p>
+                        </div>
+                    </div>
+                    <div id="ai-read-trigger" onclick="triggerAIInScrollMode()">👀 让 AI 读这里</div>
+                    <div class="controls" id="page-controls">
+                        <span id="page-info">0 / 0</span>
+                        <div style="display:flex; gap:10px;">
+                            <button class="btn-primary" id="prev-btn" onclick="changePage(-1)" disabled>👈</button>
+                            <button class="btn-primary" id="next-btn" onclick="changePage(1)" disabled>👉</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="companion-section">
+            <div class="companion-header">
+                <div class="header-info" style="display:flex; align-items:center; gap:10px;">
+                    <img src="" id="header-avatar" class="header-avatar">
+                    <span id="header-name" class="header-name">AI 搭子</span>
+                </div>
+                <button class="tool-btn" onclick="openSettings()">⚙️ 设置</button>
+            </div>
+            <div id="chat-history" class="chat-area-shared"></div>
+            <div class="input-wrapper">
+                <div id="sticker-panel"></div>
+                <div class="input-box">
+                    <button class="tool-btn" onclick="toggleStickerPanel()">😊</button>
+                    <input type="text" id="user-input" placeholder="说点什么..." onkeypress="handleKeyPress(event, 'main')">
+                    <button class="btn-primary" onclick="sendMessage('main')">🚀</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="mobile-nav">
+        <div class="nav-item active" onclick="switchTab('reader')">📖 阅读</div>
+        <div class="nav-item" onclick="switchTab('companion')">💬 搭子</div>
+    </div>
+
+    <div id="settings-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-tabs">
+                <button class="tab-btn active" onclick="showTab('tab-api')">📡 API</button>
+                <button class="tab-btn" onclick="showTab('tab-char')">🎭 人设</button>
+                <button class="tab-btn" onclick="showTab('tab-stickers')">🖼️ 表情</button>
+            </div>
+            <div class="modal-body">
+                <div id="tab-api" class="tab-content active">
+                    <div class="form-group"> <label>Base URL</label> <input type="text" id="api-url" placeholder="https://api.openai.com/v1"> </div>
+                    <div class="form-group"> <label>API Key</label> <input type="password" id="api-key" placeholder="sk-..."> </div>
+                    <div class="form-group">
+                        <label>模型</label>
+                        <div class="model-input-group">
+                            <select id="api-model-select" style="display:none;" onchange="syncModelInput()"></select>
+                            <input type="text" id="api-model" placeholder="gpt-4o, deepseek-chat" value="gpt-3.5-turbo">
+                            <button class="btn-primary" onclick="fetchModels()" id="fetch-model-btn" style="white-space:nowrap;">🔍 拉取</button>
+                        </div>
+                    </div>
+                    <div style="text-align:right; margin-top:20px;">
+                        <button class="btn-primary" onclick="testConnection()" style="background:#607d8b; width:100%; justify-content:center;">🧪 测试连接</button>
+                        <div id="test-result" style="text-align:center; margin-top:5px; font-size:0.9rem; min-height:20px;"></div>
+                    </div>
+                </div>
+                <div id="tab-char" class="tab-content">
+                    <div style="display:flex; gap:10px;">
+                        <div class="form-group" style="flex:1;"> <label>名字</label> <input type="text" id="char-name" value="阿狸"> </div>
+                        <div class="form-group" style="width:80px;"> <label>性别</label> <select id="char-gender"><option value="女">女</option><option value="男">男</option><option value="无">无</option></select> </div>
+                    </div>
+                    <div class="form-group"> <label>头像</label> <div style="display:flex; align-items:center; gap:10px;"> <img src="" id="preview-avatar" style="width:50px; height:50px; border-radius:50%; border:1px solid #ccc; object-fit:cover;"> <input type="file" accept="image/*" onchange="uploadAvatar(this)"> </div> </div>
+                    
+                    <div class="form-group"> 
+                        <label>性格</label> 
+                        <div class="input-with-edit">
+                            <input type="text" id="char-personality" placeholder="活泼、开朗"> 
+                            <button class="btn-edit-large" onclick="openBigEditor('char-personality', '编辑性格')" title="放大编辑">📝</button>
+                        </div>
+                    </div>
+                    <div class="form-group"> 
+                        <label>背景</label> 
+                        <div class="input-with-edit">
+                            <textarea id="char-background" rows="2"></textarea> 
+                            <button class="btn-edit-large" onclick="openBigEditor('char-background', '编辑背景故事')" title="放大编辑">📝</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:10px;">
+                        <div class="form-group" style="flex:1;"> 
+                            <label>喜欢</label> 
+                            <div class="input-with-edit">
+                                <input type="text" id="char-likes"> 
+                                <button class="btn-edit-large" onclick="openBigEditor('char-likes', '编辑喜欢')" title="放大编辑">📝</button>
+                            </div>
+                        </div>
+                        <div class="form-group" style="flex:1;"> 
+                            <label>讨厌</label> 
+                            <div class="input-with-edit">
+                                <input type="text" id="char-dislikes"> 
+                                <button class="btn-edit-large" onclick="openBigEditor('char-dislikes', '编辑讨厌')" title="放大编辑">📝</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group"> <label>单次回复气泡数</label> <input type="number" id="reply-count" min="1" max="5" value="2" style="width:60px;"> </div>
+                    <hr style="border:1px dashed #eee; margin:20px 0;">
+                    <div class="form-group"> <label>导入书籍 (.txt / .epub)</label> <input type="file" id="file-input" accept=".txt, .epub"> </div>
+                </div>
+                <div id="tab-stickers" class="tab-content">
+                    <div class="form-group">
+                        <label>添加表情</label>
+                        <div style="display:flex; gap:10px;"> <input type="file" id="sticker-upload" accept="image/*" style="width:60%;"> <input type="text" id="sticker-tag" placeholder="如:大笑" style="width:40%;"> </div>
+                        <button class="btn-primary" onclick="addStickerToLib()" style="width:100%; margin-top:10px;">➕ 添加</button>
+                    </div>
+                    <div id="sticker-lib-view" class="sticker-manager-list"></div>
+                </div>
+            </div>
+            <div style="padding:15px; border-top:1px solid #eee; text-align:right; display:flex; justify-content:flex-end; gap:10px;">
+                <button class="tool-btn" onclick="closeSettings()">取消</button>
+                <button class="btn-primary" onclick="saveAllSettings()">💾 保存</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="large-editor-modal" class="modal" style="z-index: 2100;">
+        <div class="modal-content">
+            <div class="fw-header" style="background:#eee;">
+                <span class="fw-title" id="large-editor-title">编辑</span>
+                <div class="fw-close" onclick="closeBigEditor()">×</div>
+            </div>
+            <div style="flex:1; padding:10px; background:#fafafa;">
+                <textarea id="large-editor-textarea" placeholder="在这里尽情挥洒创意..."></textarea>
+            </div>
+            <div style="padding:15px; text-align:right; border-top:1px solid #eee;">
+                <button class="btn-primary" onclick="saveBigEditor()" style="width:100%; justify-content:center;">✅ 确认修改</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let config = {
+            apiUrl: "https://api.openai.com/v1", apiKey: "", model: "gpt-3.5-turbo",
+            charName: "AI", avatar: "https://api.iconify.design/noto:fox.svg", stickers: [], maxReplies: 2,
+            charGender: "女", charPersonality: "活泼", charBackground: "", charLikes: "", charDislikes: ""
+        };
+        let novelText = "", currentFileName = "", pages = [], currentPage = 0;
+        let isFullScreen = false;
+        let readMode = 'paged';
+        
+        // 大编辑器临时变量
+        let currentEditingTargetId = null;
+
+        window.onload = function() {
+            loadConfig();
+            renderStickerPanel();
+            renderStickerLib();
+            initDraggable(); // 初始化拖拽
+        };
+
+        function showToast(msg) {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = 'toast';
+            toast.innerText = msg;
+            container.appendChild(toast);
+            requestAnimationFrame(() => toast.classList.add('show'));
+            setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); }, 2500);
+        }
+
+        // --- 🌟 悬浮窗自由拖拽逻辑 ---
+        function initDraggable() {
+            const container = document.getElementById('float-widget-container');
+            const orb = document.getElementById('float-orb');
+            const header = document.getElementById('fw-header');
+            
+            let isDragging = false;
+            let startX, startY, initialLeft, initialTop;
+            
+            // 通用开始拖拽函数
+            function dragStart(e) {
+                if (e.target.closest('.fw-close')) return; // 忽略关闭按钮
+                
+                // 只有左键可以拖拽
+                if (e.type === 'mousedown' && e.button !== 0) return;
+
+                isDragging = true;
+                const clientX = e.type === 'touchstart' ? e.touches[0].clientX : e.clientX;
+                const clientY = e.type === 'touchstart' ? e.touches[0].clientY : e.clientY;
+
+                startX = clientX;
+                startY = clientY;
+                
+                const rect = container.getBoundingClientRect();
+                initialLeft = rect.left;
+                initialTop = rect.top;
+
+                // 防止选中文字
+                e.preventDefault();
+            }
+
+            // 通用拖拽中函数
+            function drag(e) {
+                if (!isDragging) return;
+                
+                const clientX = e.type === 'touchmove' ? e.touches[0].clientX : e.clientX;
+                const clientY = e.type === 'touchmove' ? e.touches[0].clientY : e.clientY;
+
+                const dx = clientX - startX;
+                const dy = clientY - startY;
+
+                // 使用 fixed 定位移动
+                container.style.right = 'auto'; // 清除默认 right
+                container.style.left = `${initialLeft + dx}px`;
+                container.style.top = `${initialTop + dy}px`;
+            }
+
+            // 通用结束拖拽函数
+            function dragEnd(e) {
+                if (!isDragging) return;
+                isDragging = false;
+                
+                // 判断是否是点击 (位移很小算点击)
+                // 这部分逻辑主要用于 Orb 的点击事件处理，如果是拖拽就不触发 click
+            }
+
+            // 绑定事件到小球
+            orb.addEventListener('mousedown', dragStart);
+            orb.addEventListener('touchstart', dragStart, {passive: false});
+            
+            // 绑定事件到窗口头部
+            header.addEventListener('mousedown', dragStart);
+            header.addEventListener('touchstart', dragStart, {passive: false});
+
+            // 全局监听移动和释放
+            window.addEventListener('mousemove', drag);
+            window.addEventListener('touchmove', drag, {passive: false});
+            window.addEventListener('mouseup', dragEnd);
+            window.addEventListener('touchend', dragEnd);
+            
+            // 解决点击冲突：如果发生了拖拽，阻止 onclick
+            let isClick = true;
+            orb.addEventListener('mousedown', () => isClick = true);
+            orb.addEventListener('mousemove', () => isClick = false);
+            orb.onclick = (e) => {
+                if(isClick) toggleFloatWindow(true);
+            };
+        }
+
+        // --- 🌟 大编辑器逻辑 ---
+        function openBigEditor(targetId, title) {
+            currentEditingTargetId = targetId;
+            const currentVal = document.getElementById(targetId).value;
+            document.getElementById('large-editor-textarea').value = currentVal;
+            document.getElementById('large-editor-title').innerText = title || "编辑内容";
+            document.getElementById('large-editor-modal').style.display = 'flex';
+        }
+
+        function saveBigEditor() {
+            if(currentEditingTargetId) {
+                const newVal = document.getElementById('large-editor-textarea').value;
+                document.getElementById(currentEditingTargetId).value = newVal;
+            }
+            closeBigEditor();
+        }
+
+        function closeBigEditor() {
+            document.getElementById('large-editor-modal').style.display = 'none';
+            currentEditingTargetId = null;
+        }
+
+
+        // --- 原有逻辑 ---
+        function toggleReadMode() {
+            readMode = readMode === 'paged' ? 'scroll' : 'paged';
+            const btn = document.getElementById('read-mode-btn');
+            const controls = document.getElementById('page-controls');
+            const aiBtn = document.getElementById('ai-read-trigger');
+            const content = document.getElementById('book-content');
+
+            if(readMode === 'scroll') {
+                btn.innerText = "📜 滚动";
+                controls.style.display = 'none';
+                aiBtn.style.display = 'block';
+                showToast("已切换为滚动模式");
+                if(novelText) {
+                    content.innerText = novelText;
+                    content.scrollTop = 0;
+                }
+            } else {
+                btn.innerText = "📖 翻页";
+                controls.style.display = 'flex';
+                aiBtn.style.display = 'none';
+                showToast("已切换为翻页模式");
+                processBook();
+            }
+        }
+        
+        function triggerAIInScrollMode() {
+            const content = document.getElementById('book-content');
+            const scrollPercent = content.scrollTop / content.scrollHeight;
+            const targetIndex = Math.floor(novelText.length * scrollPercent);
+            const start = Math.max(0, targetIndex);
+            const end = Math.min(novelText.length, start + 1000);
+            const contextText = novelText.substring(start, end);
+            callLLM(`(系统: 用户在滚动模式下阅读。当前屏幕内容片段：\n"...${contextText}..."\n请根据这段内容发表吐槽)`, true);
+        }
+
+        function toggleFullScreen() {
+            isFullScreen = !isFullScreen;
+            const btn = document.getElementById('fullscreen-btn');
+            if(isFullScreen) {
+                document.body.classList.add('fullscreen-mode');
+                btn.innerText = "🔙 退出全屏";
+                showToast("进入沉浸模式");
+            } else {
+                document.body.classList.remove('fullscreen-mode');
+                btn.innerText = "↔️ 全屏";
+            }
+        }
+
+        function toggleFloatWindow(show) {
+            const el = document.getElementById('float-widget-container');
+            if(show) {
+                el.classList.add('expanded');
+                const history = document.getElementById('fw-chat-history');
+                history.scrollTop = history.scrollHeight;
+                document.getElementById('orb-badge').style.display = 'none';
+            } else {
+                el.classList.remove('expanded');
+            }
+        }
+
+        function saveAllSettings() {
+            config.apiUrl = document.getElementById('api-url').value.replace(/\/$/, "");
+            config.apiKey = document.getElementById('api-key').value;
+            config.model = document.getElementById('api-model').value;
+            config.maxReplies = parseInt(document.getElementById('reply-count').value) || 2;
+            config.charName = document.getElementById('char-name').value;
+            config.charGender = document.getElementById('char-gender').value;
+            config.charPersonality = document.getElementById('char-personality').value;
+            config.charBackground = document.getElementById('char-background').value;
+            config.charLikes = document.getElementById('char-likes').value;
+            config.charDislikes = document.getElementById('char-dislikes').value;
+            
+            const fileInput = document.getElementById('file-input');
+            if(fileInput.files.length > 0) {
+                const file = fileInput.files[0];
+                currentFileName = file.name;
+                if(file.name.toLowerCase().endsWith('.epub')) handleEpub(file);
+                else {
+                    const r = new FileReader();
+                    r.onload = e => { novelText = e.target.result; finishBookLoad(); };
+                    r.readAsText(file);
+                }
+            } else { saveConfigAndClose(); }
+            renderStickerPanel();
+        }
+        
+        function handleEpub(file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const zip = new JSZip();
+                zip.loadAsync(e.target.result).then(async function(contents) {
+                    try {
+                        const containerXml = await zip.file("META-INF/container.xml").async("string");
+                        const parser = new DOMParser();
+                        const rootPath = parser.parseFromString(containerXml, "text/xml").querySelector("rootfile").getAttribute("full-path");
+                        const opfXml = await zip.file(rootPath).async("string");
+                        const opfDoc = parser.parseFromString(opfXml, "text/xml");
+                        const manifest = opfDoc.getElementsByTagName("manifest")[0];
+                        const spine = opfDoc.getElementsByTagName("spine")[0];
+                        const rootDir = rootPath.substring(0, rootPath.lastIndexOf("/") + 1);
+                        let fullText = "";
+                        for (let itemRef of Array.from(spine.getElementsByTagName("itemref"))) {
+                            const id = itemRef.getAttribute("idref");
+                            const item = Array.from(manifest.getElementsByTagName("item")).find(i => i.getAttribute("id") === id);
+                            if(item) {
+                                const fileContent = await zip.file(rootDir + item.getAttribute("href")).async("string");
+                                const doc = parser.parseFromString(fileContent, "text/html");
+                                fullText += doc.body.textContent + "\n\n";
+                            }
+                        }
+                        novelText = fullText; finishBookLoad();
+                    } catch(err) { console.error(err); showToast("EPUB 解析失败"); }
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function finishBookLoad() { 
+            if(readMode === 'scroll') {
+                 document.getElementById('book-content').innerText = novelText;
+            } else {
+                 processBook(); 
+                 checkBookmark(); 
+            }
+            showToast("书籍加载完成！"); 
+            saveConfigAndClose(); 
+        }
+        function saveConfigAndClose() { localStorage.setItem('ai_reader_config_v12', JSON.stringify(config)); updateUI(); closeSettings(); }
+
+        async function fetchModels() {
+            const url = document.getElementById('api-url').value.replace(/\/$/, "");
+            const key = document.getElementById('api-key').value;
+            const btn = document.getElementById('fetch-model-btn');
+            if(!key) return showToast("⚠️ 缺Key");
+            btn.innerText = "⏳"; btn.disabled = true;
+            try {
+                const res = await fetch(`${url}/models`, { headers: { "Authorization": `Bearer ${key}` } });
+                const data = await res.json();
+                const models = data.data || [];
+                if(models.length > 0) {
+                    const select = document.getElementById('api-model-select');
+                    const input = document.getElementById('api-model');
+                    select.innerHTML = "";
+                    models.forEach(m => { const opt = document.createElement('option'); opt.value = m.id; opt.innerText = m.id; select.appendChild(opt); });
+                    select.style.display = "block"; input.style.display = "none";
+                    select.value = models[0].id; input.value = select.value;
+                    showToast(`✅ ${models.length} 个模型`);
+                } else showToast("⚠️ 列表为空，请手填");
+            } catch(e) { showToast("❌ 拉取失败，请手填"); } 
+            finally { btn.innerText = "🔍 拉取"; btn.disabled = false; }
+        }
+        function syncModelInput() { document.getElementById('api-model').value = document.getElementById('api-model-select').value; }
+        async function testConnection() {
+            const url = document.getElementById('api-url').value.replace(/\/$/, "");
+            const key = document.getElementById('api-key').value;
+            const model = document.getElementById('api-model').value;
+            const resEl = document.getElementById('test-result');
+            if(!key) return showToast("❌ 缺Key");
+            resEl.innerText = "连接中..."; resEl.style.color = "#888";
+            try {
+                const res = await fetch(`${url}/chat/completions`, {
+                    method: "POST", headers: { "Content-Type": "application/json", "Authorization": `Bearer ${key}` },
+                    body: JSON.stringify({ model: model, messages: [{role: "user", content: "Hi"}], max_tokens: 1 })
+                });
+                if(res.ok) { resEl.innerText = "✅ 连接成功"; resEl.style.color = "var(--success)"; } 
+                else throw new Error();
+            } catch(e) { resEl.innerText = "❌ 失败"; resEl.style.color = "var(--error)"; }
+        }
+
+        function uploadAvatar(input) {
+            if(input.files[0]) {
+                const r = new FileReader();
+                r.onload = e => { config.avatar = e.target.result; document.getElementById('preview-avatar').src = config.avatar; };
+                r.readAsDataURL(input.files[0]);
+            }
+        }
+        function updateUI() {
+            document.getElementById('header-name').innerText = config.charName;
+            ['header-avatar', 'orb-img', 'preview-avatar'].forEach(id => {
+                const el = document.getElementById(id); if(el) el.src = config.avatar;
+            });
+        }
+
+        async function callLLM(prompt, isRead) {
+            if(!config.apiKey) return showToast("❌ 缺Key");
+            const stickerGuide = config.stickers.length ? 
+                `\n[表情包库]: ${config.stickers.map(s=>`[${s.id}]`).join(" ")}。如果你想发表情，请【必须】将表情代码 [s_xxx] 单独放在一个段落。` : "";
+            const persona = `姓名:${config.charName}\n性别:${config.charGender}\n性格:${config.charPersonality}\n背景:${config.charBackground}\n喜欢:${config.charLikes}\n讨厌:${config.charDislikes}`;
+            
+            let currentContext = "";
+            if(readMode === 'paged') {
+                currentContext = pages[currentPage] || '';
+            } else {
+                currentContext = "（用户正在滚动阅读模式中）";
+            }
+            const sys = `你扮演:${persona}。
+            ${prompt.includes("当前屏幕内容片段") ? "" : `当前书本内容:"${currentContext}"`}
+            规则：1.回复拆分成1-${config.maxReplies}个气泡。2.用"|||"分隔气泡。3.${stickerGuide} 4.语气自然口语化。`;
+
+            addMessage('ai', 'Thinking...', false, true); 
+            try {
+                const res = await fetch(`${config.apiUrl}/chat/completions`, {
+                    method:"POST",
+                    headers:{"Content-Type":"application/json", "Authorization":`Bearer ${config.apiKey}`},
+                    body:JSON.stringify({model:config.model, messages:[{role:"system",content:sys},{role:"user",content:prompt}], temperature:0.8})
+                });
+                const data = await res.json();
+                if(data.error) throw new Error(data.error.message);
+                removeLoading();
+                const fullText = data.choices[0].message.content;
+                const rawParts = fullText.split('|||').map(p => p.trim()).filter(p => p);
+                for (let i = 0; i < rawParts.length; i++) {
+                    await new Promise(r => setTimeout(r, 800));
+                    let part = rawParts[i];
+                    const regex = /(\[s_\d+\])/g;
+                    const segments = part.split(regex).filter(s => s.trim());
+                    for (let seg of segments) {
+                        const match = seg.match(/^\[(s_\d+)\]$/);
+                        if (match) {
+                            const s = config.stickers.find(x => x.id === match[1]);
+                            if (s) addMessage('ai', s.src, true); 
+                        } else { if(seg.trim()) addMessage('ai', seg, false); }
+                    }
+                }
+            } catch(e) { removeLoading(); addMessage('ai', "网络错误...", false); console.error(e); }
+        }
+
+        function addMessage(role, content, isImage=false, isLoading=false) {
+            const containers = ['chat-history', 'fw-chat-history'];
+            containers.forEach(cid => {
+                const div = document.getElementById(cid);
+                const row = document.createElement('div');
+                row.className = `chat-row ${role}`;
+                if(isImage) row.classList.add('sticker-msg');
+                if(isLoading) row.id = `loading-${cid}`;
+                const avatarSrc = role==='user'?'https://api.iconify.design/noto:person.svg':config.avatar;
+                let bubbleContent = isLoading ? `<span style="opacity:0.6">💭...</span>` : 
+                                    (isImage ? `<img src="${content}" class="chat-sticker-img">` : content.replace(/</g, "&lt;"));
+                row.innerHTML = `<img src="${avatarSrc}" class="chat-avatar"><div class="bubble">${bubbleContent}</div>`;
+                div.appendChild(row); div.scrollTop = div.scrollHeight;
+            });
+            if(role === 'ai' && !isLoading && !document.getElementById('float-widget-container').classList.contains('expanded')) {
+                document.getElementById('orb-badge').style.display = 'block';
+            }
+        }
+        function removeLoading() {
+            ['loading-chat-history', 'loading-fw-chat-history'].forEach(id => {
+                const el = document.getElementById(id); if(el) el.remove();
+            });
+        }
+        function openSettings(){ document.getElementById('settings-modal').style.display='flex'; }
+        function closeSettings(){ document.getElementById('settings-modal').style.display='none'; }
+        function showTab(id){
+            document.querySelectorAll('.tab-content').forEach(e=>e.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(e=>e.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+            event.target.classList.add('active');
+        }
+        function saveBookmark() {
+            if(!currentFileName) return showToast("⚠️ 未导入书籍");
+            localStorage.setItem('bm_'+currentFileName, currentPage);
+            document.getElementById('bookmark-btn').classList.add('active');
+            showToast(`🔖 已存: 第${currentPage+1}页`);
+        }
+        function checkBookmark() {
+            if(!currentFileName) return;
+            const p = localStorage.getItem('bm_'+currentFileName);
+            if(p && confirm(`继续《${currentFileName}》第${parseInt(p)+1}页?`)) {
+                currentPage = parseInt(p); renderPage();
+            }
+        }
+        function processBook() {
+            const limit = window.innerWidth < 768 ? 400 : 800;
+            pages = [];
+            for(let i=0; i<novelText.length; i+=limit) pages.push(novelText.substring(i, i+limit));
+            currentPage=0; renderPage();
+        }
+        function renderPage() {
+            if(!pages.length) return;
+            const contentDiv = document.getElementById('book-content');
+            contentDiv.innerText = pages[currentPage];
+            contentDiv.scrollTop = 0; 
+
+            document.getElementById('page-info').innerText = `${currentPage+1}/${pages.length}`;
+            document.getElementById('prev-btn').disabled = currentPage===0;
+            document.getElementById('next-btn').disabled = currentPage===pages.length-1;
+            const saved = localStorage.getItem('bm_'+currentFileName);
+            if(saved && parseInt(saved) === currentPage) document.getElementById('bookmark-btn').classList.add('active');
+            else document.getElementById('bookmark-btn').classList.remove('active');
+        }
+        function changePage(d) { currentPage+=d; renderPage(); }
+        function toggleTheme() { document.body.classList.toggle('dark-mode'); }
+        function switchTab(t) {
+             const r = document.getElementById('reader-section');
+             const c = document.getElementById('companion-section');
+             const ns = document.querySelectorAll('.nav-item');
+             if(t === 'reader') { r.classList.add('active'); c.classList.remove('active'); ns[0].classList.add('active'); ns[1].classList.remove('active');}
+             else { r.classList.remove('active'); c.classList.add('active'); ns[0].classList.remove('active'); ns[1].classList.add('active');}
+        }
+        function handleKeyPress(e, src) { if(e.key==='Enter') sendMessage(src); }
+        function sendMessage(src) {
+            const inputId = src === 'fw' ? 'fw-input' : 'user-input';
+            const input = document.getElementById(inputId);
+            const t = input.value.trim();
+            if(!t) return;
+            addMessage('user', t);
+            document.getElementById('user-input').value='';
+            document.getElementById('fw-input').value='';
+            callLLM(t, false);
+        }
+        function addStickerToLib() {
+            const f = document.getElementById('sticker-upload').files[0];
+            const t = document.getElementById('sticker-tag').value;
+            if(!f || !t) return showToast("缺图或标签");
+            const r = new FileReader();
+            r.onload = e => {
+                config.stickers.push({id: "s_"+Date.now(), src: e.target.result, tag: t});
+                renderStickerLib();
+                showToast("表情已添加");
+            };
+            r.readAsDataURL(f);
+        }
+        function renderStickerLib(){
+            document.getElementById('sticker-lib-view').innerHTML = config.stickers.map(s=>`
+                <div class="sticker-preview-box"><img src="${s.src}" style="width:100%;height:100%;object-fit:cover;">
+                <div class="del-sticker" onclick="delSticker('${s.id}')">×</div>
+                <div style="position:absolute;bottom:0;background:rgba(255,255,255,0.8);width:100%;font-size:10px;text-align:center;">${s.tag}</div></div>`).join('');
+        }
+        function delSticker(id){ config.stickers = config.stickers.filter(s=>s.id!==id); renderStickerLib(); }
+        
+        function toggleStickerPanel(){ 
+            const panel = document.getElementById('sticker-panel');
+            panel.classList.toggle('show');
+            if(panel.classList.contains('show')) renderStickerPanel();
+        }
+        
+        function renderStickerPanel(){
+            const html = config.stickers.length ? config.stickers.map(s=>`<div class="sticker-item-wrap" onclick="sendUserSticker('${s.id}')"><img src="${s.src}" class="sticker-img"></div>`).join('') : "<div style='grid-column:1/-1;text-align:center;color:#999;font-size:0.8rem;'>暂无表情</div>";
+            document.getElementById('sticker-panel').innerHTML = html;
+        }
+        
+        function sendUserSticker(sid){
+            const s = config.stickers.find(x=>x.id===sid);
+            addMessage('user', s.src, true); 
+            toggleStickerPanel();
+            callLLM(`[用户发送表情:${s.tag}]`, false);
+        }
+        
+        function loadConfig() {
+            const s = localStorage.getItem('ai_reader_config_v12');
+            if(s) {
+                config = {...config, ...JSON.parse(s)};
+                document.getElementById('api-url').value = config.apiUrl;
+                document.getElementById('api-key').value = config.apiKey;
+                document.getElementById('api-model').value = config.model;
+                document.getElementById('reply-count').value = config.maxReplies || 2;
+                document.getElementById('char-name').value = config.charName || "阿狸";
+                document.getElementById('char-gender').value = config.charGender || "女";
+                document.getElementById('char-personality').value = config.charPersonality || "";
+                document.getElementById('char-background').value = config.charBackground || "";
+                document.getElementById('char-likes').value = config.charLikes || "";
+                document.getElementById('char-dislikes').value = config.charDislikes || "";
+                updateUI();
+            }
+        }
+    </script>
+</body>
+</html>
